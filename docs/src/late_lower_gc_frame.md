@@ -4,17 +4,19 @@
 alive across *safepoints*, calls that may run the garbage collector. It records
 live roots in a GC frame, an array on the current task's GC stack.
 
-1. Find safepoints and number tracked values. For `select` and `phi` instructions
+1. Replace calls of `julia.objref_slot.p*` (Julia 1.15 and later) by their argument, so that
+   the object a reference is loaded from is known.
+2. Find safepoints and number tracked values. For `select` and `phi` instructions
    on derived pointers, construct corresponding selects and phis of base objects.
-2. Compute liveness at each safepoint. Omit values already kept alive, such as
+3. Compute liveness at each safepoint. Omit values already kept alive, such as
    arguments and immutable fields of live objects.
-3. Assign different slots to roots live at the same safepoint.
-4. Insert `julia.new_gc_frame`, `julia.push_gc_frame` and `julia.pop_gc_frame`.
+4. Assign different slots to roots live at the same safepoint.
+5. Insert `julia.new_gc_frame`, `julia.push_gc_frame` and `julia.pop_gc_frame`.
    Store roots before the safepoints they must survive. Move allocas of tracked
    pointers into the frame. Compute each `julia.get_gc_frame_slot` address in the
    block that needs it and cast it back to the alloca's address space when needed
    (e.g. address space 5 on AMDGPU).
-5. Lower allocations, `julia.typeof`, write barriers, `julia.call*`, GC transitions
+6. Lower allocations, `julia.typeof`, write barriers, `julia.call*`, GC transitions
    and pointer conversions. Remove obsolete metadata, intrinsics and operand bundles.
 
 [FinalLowerGC](final_lower_gc.md) then lowers the frame intrinsics and
@@ -98,6 +100,7 @@ The function may contain the following, which the pass rewrites:
 | `llvm.julia.gc_preserve_begin`, `llvm.julia.gc_preserve_end`, `julia.gcroot_flush` calls | removed |
 | `julia.pointer_from_objref(obj)` | `addrspacecast obj` |
 | `julia.pointer_to_objref(ptr)` (Julia 1.15 and later) | `addrspacecast ptr` |
+| `julia.objref_slot.p11(slot)`, `julia.objref_slot.p13(slot)` (Julia 1.15 and later) | `slot` |
 | `julia.gc_loaded(parent, ptr)` (Julia 1.11 and later) | `addrspacecast ptr` |
 | `julia.call(fptr, f, args...)`, `julia.call2(fptr, arg1, f, args...)`, `julia.call3(fptr, f, args...)` (1.11 and later) | `fptr(f, frame, nargs)` (or `fptr(f, frame, nargs, arg1)`), with `args` stored in an array (`jlcallframe` from Julia 1.11 on) allocated once per function, as large as the largest jlcall needs |
 | a call with the `julia.gc_alloc_zeroinit_indirect(offset, size)` operand bundle (Julia 1.13.4 and later 1.13 releases, and 1.14.0-alpha1, on `jl_alloc_genericmemory_unchecked`; later versions allocate memory with `julia.gc_alloc_memory` instead) | the call, followed by a `memset` of `size` bytes at the data pointer stored at `offset` in the new object (nothing for a constant size of 0) |

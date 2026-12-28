@@ -68,6 +68,15 @@ struct Dialect
     treats it as the definition of a tracked value that is not a safepoint, and lowers it
     to the cast once the roots are placed."
     has_pointer_to_objref::Bool
+    "Whether the `julia.objref_slot.p*` intrinsics exist (Julia 1.15 and later;
+    JuliaLang/julia#66120). They return their argument, the address of one reference in an
+    object (`p11`) or in the data of a `Memory` (`p13`). The code generator loads a
+    reference through one if the type of the object may only be known from a check: LLVM
+    doesn't know that it can read the result, so it doesn't move the load in front of the
+    check. AllocOpt follows the calls, and LateLowerGCFrame replaces them by their argument
+    before it looks for roots. The code generator of earlier development versions of 1.15
+    doesn't emit them."
+    has_objref_slot::Bool
     "Whether `julia.atomicmodify.*` intrinsics exist (lowered by ExpandAtomicModify)."
     has_atomicmodify::Bool
     "The exception handlers that LowerExcHandlers lowers, by the signature of
@@ -327,6 +336,7 @@ function Dialect(julia::VersionNumber; fp16::Symbol=:auto, bf16::Symbol=:auto,
         has_call3 = minor >= v"1.11",
         has_gc_loaded = minor >= v"1.11",
         has_pointer_to_objref = minor >= v"1.15",
+        has_objref_slot = minor >= v"1.15",
         has_atomicmodify = minor >= v"1.13",
         except_enter = minor == v"1.10" ? :no_task :
                        minor == v"1.11" ? :task :

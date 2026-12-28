@@ -173,6 +173,11 @@ kind = "port"
 ports = ["GCInvariantVerifier"]
 status = "run"
 
+[fixtures."gc-invariant-verifier-objref-slot.ll"]
+kind = "port"
+ports = ["GCInvariantVerifier"]
+status = "run"
+
 [fixtures."julia-licm.ll"]
 kind = "port"
 ports = ["JuliaLICM"]
@@ -527,6 +532,11 @@ reason = "tests Julia's code generator"
 kind = "emitter"
 status = "exclude"
 reason = "tests Julia's code generator"
+
+[fixtures."objref-slot.ll"]
+kind = "emitter"
+status = "exclude"
+reason = "tests how LLVM's passes treat `julia.objref_slot`, which Julia's code generator relies on; it runs no pass of Julia"
 
 [fixtures."names.jl"]
 kind = "emitter"

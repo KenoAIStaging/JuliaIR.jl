@@ -84,6 +84,7 @@ function cleanup_functions(dialect::Dialect)
              "julia.call2"]
     dialect.has_gc_loaded && push!(names, "julia.gc_loaded")
     dialect.has_pointer_to_objref && push!(names, "julia.pointer_to_objref")
+    dialect.has_objref_slot && append!(names, OBJREF_SLOTS)
     dialect.has_call3 && push!(names, "julia.call3")
     return names
 end

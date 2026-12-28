@@ -47,6 +47,8 @@ declare void @julia.gcroot_flush()
 declare ptr @julia.pointer_from_objref(ptr addrspace(10))
 declare ptr addrspace(13) @julia.gc_loaded(ptr addrspace(10), ptr)
 declare ptr addrspace(10) @julia.pointer_to_objref(ptr) inaccessiblememonly
+declare ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11))
+declare ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13))
 declare ptr addrspace(10) @jl_alloc_genericmemory_unchecked(ptr, i64, ptr addrspace(10))
 declare void @use(ptr addrspace(10))
 declare void @llvm.assume(i1)
@@ -104,6 +106,24 @@ define i64 @intrinsics(ptr addrspace(10) %obj) {
 define ptr addrspace(10) @to_objref(ptr %p) {
   %obj = call ptr addrspace(10) @julia.pointer_to_objref(ptr %p)
   ret ptr addrspace(10) %obj
+}
+
+; julia.objref_slot (Julia 1.15 and later; before, an unknown function)
+; CHECK-LABEL: @objref_slots(
+; V115-NEXT: %x = load ptr addrspace(10), ptr addrspace(11) %field
+; V114-NEXT: %slot = call ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11) %field)
+; V114-NEXT: %x = load ptr addrspace(10), ptr addrspace(11) %slot
+; V115-NEXT: %y = load ptr addrspace(10), ptr addrspace(13) %element
+; V114-NEXT: %slot2 = call ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13) %element)
+; V114-NEXT: %y = load ptr addrspace(10), ptr addrspace(13) %slot2
+; CHECK-NEXT: %same = icmp eq ptr addrspace(10) %x, %y
+define i1 @objref_slots(ptr addrspace(11) %field, ptr addrspace(13) %element) {
+  %slot = call ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11) %field)
+  %x = load ptr addrspace(10), ptr addrspace(11) %slot, align 8
+  %slot2 = call ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13) %element)
+  %y = load ptr addrspace(10), ptr addrspace(13) %slot2, align 8
+  %same = icmp eq ptr addrspace(10) %x, %y
+  ret i1 %same
 }
 
 ; jlcalls pass their arguments in one array per function, as large as needed

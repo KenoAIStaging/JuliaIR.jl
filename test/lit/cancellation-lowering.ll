@@ -25,6 +25,8 @@ declare void @julia.field_write_barrier.p11(ptr addrspace(10), ptr addrspace(11)
 declare void @julia.field_write_barrier.p13(ptr addrspace(10), ptr addrspace(13), ptr addrspace(10), ...)
 declare ptr @julia.pointer_from_objref(ptr addrspace(11))
 declare ptr addrspace(10) @julia.pointer_to_objref(ptr) inaccessiblememonly nounwind willreturn
+declare ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11)) memory(none) nounwind speculatable willreturn
+declare ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13)) memory(none) nounwind speculatable willreturn
 declare ptr @julia.gc_loaded(ptr addrspace(10), ptr)
 declare void @julia.safepoint(ptr)
 declare i32 @__sigsetjmp(ptr, i32)
@@ -417,6 +419,8 @@ define void @unsafe_points(ptr %p, ptr addrspace(10) %obj, ptr addrspace(11) %de
 ; CHECK-NEXT:    [[D:%.*]] = call ptr addrspace(10) (ptr, ptr addrspace(10), ...) @julia.call(ptr null, ptr addrspace(10) [[OBJ]]), !julia.reset_safe [[META3]]
 ; CHECK-NEXT:    [[E:%.*]] = call ptr @julia.pointer_from_objref(ptr addrspace(11) [[DERIVED]])
 ; CHECK-NEXT:    [[E2:%.*]] = call ptr addrspace(10) @julia.pointer_to_objref(ptr [[P]])
+; CHECK-NEXT:    [[E3:%.*]] = call ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11) [[DERIVED]])
+; CHECK-NEXT:    [[E4:%.*]] = call ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13) null)
 ; CHECK-NEXT:    [[F:%.*]] = call ptr @julia.gc_loaded(ptr addrspace(10) [[OBJ]], ptr [[P]])
 ; CHECK-NEXT:    call void @julia.safepoint(ptr [[P]])
 ; CHECK-NEXT:    [[G:%.*]] = call i32 @__sigsetjmp(ptr [[P]], i32 0)
@@ -448,6 +452,8 @@ entry:
   %d = call ptr addrspace(10) (ptr, ptr addrspace(10), ...) @julia.call(ptr null, ptr addrspace(10) %obj), !julia.reset_safe !0
   %e = call ptr @julia.pointer_from_objref(ptr addrspace(11) %derived)
   %e2 = call ptr addrspace(10) @julia.pointer_to_objref(ptr %p)
+  %e3 = call ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11) %derived)
+  %e4 = call ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13) null)
   %f = call ptr @julia.gc_loaded(ptr addrspace(10) %obj, ptr %p)
   call void @julia.safepoint(ptr %p)
   %g = call i32 @__sigsetjmp(ptr %p, i32 0)

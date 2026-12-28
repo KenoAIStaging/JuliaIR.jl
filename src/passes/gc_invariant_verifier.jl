@@ -112,6 +112,16 @@ function verify_gep!(v::GCInvariantVerifier, inst::Instruction)
                       inst)
 end
 
+# the code generator only uses the result of `julia.objref_slot` as the address of loads of
+# references (the optimizer may merge or vectorize the loads)
+function verify_objref_slot!(v::GCInvariantVerifier, inst::Instruction)
+    for user in inst.users
+        check(v, user isa LLVM.LoadInst && is_pointer_in(user, AS_TRACKED),
+              "The result of julia.objref_slot may only be the address of a load of a reference",
+              inst)
+    end
+end
+
 is_pointer_in(@nospecialize(val::Value), as::Int) =
     is_pointer(val) && pointer_addrspace(val) == as
 
@@ -120,6 +130,8 @@ function verify_call!(v::GCInvariantVerifier, inst::Instruction)
     callee === nothing && return
     name = callee.name
     dialect = v.dialect
+    v.strong && dialect.has_objref_slot && startswith(name, "julia.objref_slot.") &&
+        verify_objref_slot!(v, inst)
     if dialect.barrier_flavour === :object_field
         if dialect.gc_barrier in (:field_precise, :snapshot_field_precise)
             # code generation doesn't emit whole-object barriers in this configuration
@@ -213,8 +225,9 @@ const GC_INVARIANT_VERIFIER = define_pass("jl-gc-invariant-verifier", :function,
 
 Check Julia's GC address spaces (`jl-gc-invariant-verifier`). Throw a
 [`JuliaIR.GCInvariantError`](@ref) listing all violations. With `strong=true`
-(`jl-gc-invariant-verifier<strong>`), also reject GEPs of tracked pointers.
-Julia's optimizer can introduce these after code generation.
+(`jl-gc-invariant-verifier<strong>`), also reject GEPs of tracked pointers, and any use of
+the result of `julia.objref_slot` (Julia 1.15 and later) but as the address of a load of a
+reference. Julia's optimizer can introduce these after code generation.
 
 See [`JuliaIR.Pass`](@ref) for `ports`, which selects this package's port or Julia's
 C++ pass.

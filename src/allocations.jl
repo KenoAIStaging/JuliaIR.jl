@@ -8,6 +8,10 @@ const AS_DERIVED = 11
 const AS_CALLEE_ROOTED = 12
 const AS_LOADED = 13
 
+# The variants of `julia.objref_slot`, for the address of a reference in an object and in
+# the data of a Memory (`Dialect.has_objref_slot`)
+const OBJREF_SLOTS = ("julia.objref_slot.p11", "julia.objref_slot.p13")
+
 # The functions of Julia's dialect that a module declares (`JuliaPassContext` in C++);
 # `nothing` for those it doesn't declare, or that don't exist in the dialect. A pass that
 # declares one of them looks them up again.
@@ -19,6 +23,8 @@ struct JuliaFunctions
     gc_preserve_end::Union{Nothing,LLVM.Function}
     pointer_from_objref::Union{Nothing,LLVM.Function}
     pointer_to_objref::Union{Nothing,LLVM.Function}
+    # both variants of `julia.objref_slot`
+    objref_slots::Vector{LLVM.Function}
     gc_loaded::Union{Nothing,LLVM.Function}
     alloc_obj::Union{Nothing,LLVM.Function}
     alloc_memory::Union{Nothing,LLVM.Function}
@@ -39,12 +45,15 @@ function JuliaFunctions(mod::LLVM.Module, dialect::Dialect)
     lookup(name) = get(fs, name, nothing)
     barriers = LLVM.Function[f for f in lookup.(dialect.write_barriers) if f !== nothing]
     field_barriers = filter(f -> startswith(f.name, "julia.field_write_barrier"), barriers)
+    slots = dialect.has_objref_slot ?
+        LLVM.Function[f for f in lookup.(OBJREF_SLOTS) if f !== nothing] : LLVM.Function[]
     return JuliaFunctions(lookup("julia.get_pgcstack"), lookup("julia.get_pgcstack_or_new"),
                           lookup("julia.gcroot_flush"), lookup("llvm.julia.gc_preserve_begin"),
                           lookup("llvm.julia.gc_preserve_end"),
                           lookup("julia.pointer_from_objref"),
                           dialect.has_pointer_to_objref ?
                               lookup("julia.pointer_to_objref") : nothing,
+                          slots,
                           dialect.has_gc_loaded ? lookup("julia.gc_loaded") : nothing,
                           lookup("julia.gc_alloc_obj"),
                           dialect.has_gc_alloc_memory ? lookup("julia.gc_alloc_memory") : nothing,
@@ -56,6 +65,10 @@ function JuliaFunctions(mod::LLVM.Module, dialect::Dialect)
                           dialect.has_cancellation_lowering ?
                               lookup("julia.cancellation_point") : nothing)
 end
+
+# whether `callee` is a variant of `julia.objref_slot`, which returns its argument
+is_objref_slot(fns::JuliaFunctions, @nospecialize(callee)) =
+    callee isa LLVM.Function && callee in fns.objref_slots
 
 # whether `callee` is one of the write barriers of `fns`
 is_write_barrier(fns::JuliaFunctions, @nospecialize(callee)) =
@@ -139,6 +152,9 @@ mutable struct AllocUseInfo
     # memory accesses whose offset, size or value cannot be computed; a weaker form of
     # `addrescaped`, since `hasload` still says whether the memory is read
     hasunknownmem::Bool
+    # there are memsets with a value that may not be 0; they write numbers, but are not
+    # among the accesses of the fields
+    hasnonzeromemset::Bool
     # the object is returned
     returned::Bool
     # the object is used by an error function (in a block that ends in `unreachable`)
@@ -153,8 +169,8 @@ end
 
 AllocUseInfo() = AllocUseInfo(Set{Instruction}(), Instruction[], Instruction[], UInt32[],
                               Field[], Tuple{UInt32,UInt32}[], false, false, false, false,
-                              false, false, false, false, false, false, 0, false, false,
-                              false)
+                              false, false, false, false, false, false, false, 0, false,
+                              false, false)
 
 function Base.empty!(info::AllocUseInfo)
     empty!(info.uses)
@@ -165,7 +181,7 @@ function Base.empty!(info::AllocUseInfo)
     empty!(info.memsets)
     info.escaped = info.addrescaped = info.hasload = info.haspreserve = false
     info.refload = info.refstore = info.hastypeof = info.hasunknownmem = false
-    info.returned = info.haserror = false
+    info.hasnonzeromemset = info.returned = info.haserror = false
     info.allockind = 0
     info.has_unknown_objref = info.has_unknown_objrefaggr = info.has_unknown_unboxed = false
     return info
@@ -382,6 +398,8 @@ function escape_analysis!(info::AllocUseInfo, alloc::Instruction, fns::JuliaFunc
                     if LLVM.isintrinsic(callee, Intrinsic("llvm.memset"))
                         len = inst.arguments[3]
                         val = inst.arguments[2]
+                        val isa ConstantInt && convert(UInt64, val) == 0 ||
+                            (info.hasnonzeromemset = true)
                         if offset == UNKNOWN_OFFSET || !(len isa ConstantInt) ||
                            !(val isa ConstantInt) ||
                            convert(UInt64, len) >= typemax(UInt32) - offset
@@ -410,6 +428,14 @@ function escape_analysis!(info::AllocUseInfo, alloc::Instruction, fns::JuliaFunc
                 return true
             end
             if fns.gc_loaded !== nothing && callee == fns.gc_loaded
+                push_inst!(inst, offset)
+                return true
+            end
+            if is_objref_slot(fns, callee)
+                # A load through the result can expect a reference where the object has
+                # other data, in code that doesn't run for this object. Then the object
+                # stays on the heap: the field is `multiloc` if a store wrote the data, and
+                # `hasnonzeromemset` is set if a memset did.
                 push_inst!(inst, offset)
                 return true
             end

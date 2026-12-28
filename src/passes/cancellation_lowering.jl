@@ -294,6 +294,7 @@ function is_exempt_call(p::CancellationLowering, call::Instruction)
     name == "julia.safepoint" && return true
     is_fn(fns.pointer_from_objref, callee) && return true
     is_fn(fns.pointer_to_objref, callee) && return true
+    is_objref_slot(fns, callee) && return true
     is_fn(fns.gc_loaded, callee) && return true
     # allocations and write barriers are annotated instead (FinalLowerGC lowers them to
     # entry points that close and reopen the region)

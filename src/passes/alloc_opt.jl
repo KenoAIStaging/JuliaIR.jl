@@ -163,6 +163,9 @@ function optimize_all!(opt::AllocOpt)
                 end
             end
         end
+        # a memset with a value other than 0 writes numbers, not references
+        # (JuliaLang/julia#66120, adopted for every version)
+        has_ref && info.hasnonzeromemset && (has_refaggr = true)
         if has_refaggr
             remark(opt, :missed, "Escaped", orig,
                    "GC allocation has unusual object reference, unable to move to stack")
@@ -204,6 +207,7 @@ function is_safepoint(opt::AllocOpt, inst::Instruction)
     # functions emitted by codegen that are not safepoints
     callee == opt.fns.pointer_from_objref && return false
     is_fn(opt.fns.pointer_to_objref, callee) && return false
+    is_objref_slot(opt.fns, callee) && return false
     opt.fns.gc_loaded !== nothing && callee == opt.fns.gc_loaded && return false
     callee.name == "memcmp" && return false
     return true
@@ -502,7 +506,8 @@ function forward_memory_data!(opt::AllocOpt, orig::Instruction, data::Instructio
                 push!(worklist, (user, offset))
             elseif user isa CallInst
                 callee = user.called_operand
-                if callee == fns.pointer_from_objref || is_fn(fns.pointer_to_objref, callee)
+                if callee == fns.pointer_from_objref ||
+                   is_fn(fns.pointer_to_objref, callee) || is_objref_slot(fns, callee)
                     push!(worklist, (user, offset))
                 elseif is_fn(fns.gc_loaded, callee)
                     # the parent operand only roots the object; the result aliases the
@@ -632,6 +637,8 @@ function move_to_stack!(opt::AllocOpt, orig::Instruction, sz::Int, has_ref::Bool
                                       user.called_function.function_type.return_type)
                 replace_uses!(user, cast)
                 erase_inst!(opt, user)
+            elseif is_objref_slot(opt.fns, callee)
+                push_frame!(user, new_i)
             elseif opt.fns.gc_loaded !== nothing && callee == opt.fns.gc_loaded
                 replace_uses!(user, orig_i, null(orig_i.value_type))
             elseif callee == opt.fns.typeof
@@ -703,7 +710,9 @@ function remove_alloc!(opt::AllocOpt, orig::Instruction)
             erase_inst!(opt, user)
         elseif user isa CallInst
             callee = user.called_operand
-            if callee == opt.fns.gc_preserve_begin
+            if is_objref_slot(opt.fns, callee)
+                push_frame!(user)
+            elseif callee == opt.fns.gc_preserve_begin
                 remove_gc_preserve!(opt, user, orig_i)
             elseif callee == opt.fns.typeof
                 replace_uses!(user, tag)
@@ -914,15 +923,8 @@ function split_on_stack!(opt::AllocOpt, orig::Instruction)
                         slot.offset + slot.size <= offset && continue
                         slot.offset >= offset + size && break
                         if slot.isref
-                            ptr = if val == 0
-                                null(opt.T_prjlvalue)
-                            else
-                                intval = UInt64(val) * 0x0101010101010101
-                                int = ConstantInt(intptr(opt.dl, AS_TRACKED), intval)
-                                const_addrspacecast(const_inttoptr(int, opt.T_pjlvalue),
-                                                    opt.T_prjlvalue)
-                            end
-                            store = store!(builder, ptr, slot.slot)
+                            @assert val == 0
+                            store = store!(builder, null(opt.T_prjlvalue), slot.slot)
                             store.alignment = abi_alignment(opt.dl, opt.T_prjlvalue)
                             continue
                         end
@@ -937,6 +939,8 @@ function split_on_stack!(opt::AllocOpt, orig::Instruction)
                     end
                 end
                 erase_inst!(opt, user)
+            elseif is_objref_slot(opt.fns, callee)
+                push_frame!(user, offset)
             elseif callee == opt.fns.typeof
                 replace_uses!(user, tag)
                 erase_inst!(opt, user)

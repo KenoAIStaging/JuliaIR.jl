@@ -84,6 +84,15 @@ function objref_root(p::Ptr{Cvoid})
 end
 objref_roundtrip(x::Int) =
     (r = Ref(x); GC.@preserve r (unsafe_pointer_to_objref(pointer_from_objref(r))::Base.RefValue{Int})[])
+# references loaded behind a type check (through `julia.objref_slot` from Julia 1.15 on):
+# from an object, from the data of a Memory, and from an object that LLVM sees allocated
+checked_field(x) = x isa RefPair ? x.a : nothing
+checked_element(x) = x isa Vector{Any} ? x[1] : nothing
+function checked_alloc(s, n::Int)
+    p = RefPair((n, s), nothing)
+    x = GC.@preserve p p.a
+    x isa Tuple{Int,String} ? x[2] : nothing
+end
 function many_live(x, y, z)
     a = Ref(x); b = Ref(y); c = Ref(z)
     println(a); println(b)
@@ -283,6 +292,8 @@ const CORPUS = Any[
     (pairs_any, (Vector{Any}, Vector{Any})), (tuple_any, (Any, Any)),
     (struct_any, (Any, Any)), (phi_any, (Bool, Any, Any)), (ptr_objref, (MBox,)),
     (objref_root, (Ptr{Cvoid},)), (objref_roundtrip, (Int,)),
+    (checked_field, (Any,)), (checked_element, (Any,)), (checked_alloc, (String, Int)),
+    (checked_alloc, (Int, Int)),
     (many_live, (Any, Any, Any)), (string_concat, (String, String)),
     (dict_get, (Dict{Any,Any}, Any)), (arrays_of_any, (Int,)),
     (sum_tuple, (NTuple{4,Any},)), (vector_sel, (Bool, Vector{Any})), (gc_safe_call, ()),

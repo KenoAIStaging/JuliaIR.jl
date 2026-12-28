@@ -133,6 +133,8 @@ apply fixes from newer Julia versions wherever the same rules hold.
   before a retained field (JuliaLang/julia#66184). It clears whole stack allocations with references unless
   marked uninitialized. This matters since Julia 1.13.4 stopped emitting some null
   stores (JuliaLang/julia#60924, #65612).
+- An object with references stays on the heap if a `memset` writes another value than 0
+  to it, which would not be a reference (JuliaLang/julia#66120).
 - The escape analysis includes Julia 1.13's fixes for disjoint fields, references,
   `cmpxchg` and `atomicrmw` (JuliaLang/julia#62166, #61131, #62752). Split slots
   use non-atomic operations. The port also handles `julia.gc_loaded`, write barriers

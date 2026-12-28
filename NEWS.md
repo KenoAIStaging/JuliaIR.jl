@@ -14,6 +14,10 @@
   order in which it discovers them (JuliaLang/julia#65817).
 - AllocOpt no longer splits an object if a `memset` sets only a part of a reference
   (JuliaLang/julia#66184).
+- Support the `julia.objref_slot` intrinsics that Julia 1.15 uses to load references behind
+  a type check (JuliaLang/julia#66120).
+- AllocOpt keeps an object with references on the heap if a `memset` writes a value other
+  than 0 to it.
 
 ## v0.4.0
 

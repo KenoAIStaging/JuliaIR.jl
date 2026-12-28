@@ -30,6 +30,12 @@
 ; RUN: %if julia-1.14 %{ opt -passes='function(jl-gc-invariant-verifier)' -S %t/object-barrier.ll -o /dev/null %}
 ; RUN: %if julia-1.14 %{ not --crash opt -passes='function(jl-gc-invariant-verifier<gc-barrier=field-precise>)' -S %t/object-barrier.ll 2>&1 | FileCheck %s --check-prefix=PRECISE %}
 
+; the result of `julia.objref_slot` (Julia 1.15 and later) is only the address of loads of
+; references right after code generation, which the strong check enforces
+; RUN: %if julia-ge-1.15 %{ opt -passes='function(jl-gc-invariant-verifier<strong>)' -S %t/objref-slot.ll | FileCheck %s --check-prefix=OBJREF-SLOT %}
+; RUN: %if julia-ge-1.15 %{ opt -passes='function(jl-gc-invariant-verifier)' -S %t/objref-slot-invalid.ll -o /dev/null %}
+; RUN: %if julia-ge-1.15 %{ not --crash opt -passes='function(jl-gc-invariant-verifier<strong>)' -S %t/objref-slot-invalid.ll 2>&1 | FileCheck %s --check-prefix=OBJREF-SLOT-INVALID %}
+
 ; the port ran, and on optnone functions too
 ; RUN: rm -f %t.ledger
 ; RUN: env JULIAIR_LEDGER=%t.ledger opt -passes=GCInvariantVerifier -S %t/valid.ll -o /dev/null
@@ -180,3 +186,32 @@ define void @barrier(ptr addrspace(10) %parent, ptr addrspace(10) %child) {
   call void (ptr addrspace(10), ...) @julia.object_write_barrier(ptr addrspace(10) %parent, ptr addrspace(10) %child)
   ret void
 }
+
+;--- objref-slot.ll
+; OBJREF-SLOT-LABEL: @reference(
+define ptr addrspace(10) @reference(ptr addrspace(11) %field, ptr addrspace(13) %element) {
+  %slot = call ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11) %field)
+  %ref = load ptr addrspace(10), ptr addrspace(11) %slot, align 8
+  %slot2 = call ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13) %element)
+  %ref2 = load ptr addrspace(10), ptr addrspace(13) %slot2, align 8
+  ret ptr addrspace(10) %ref
+}
+declare ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11))
+declare ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13))
+
+;--- objref-slot-invalid.ll
+; OBJREF-SLOT-INVALID: GC invariants are violated in function number
+; OBJREF-SLOT-INVALID-NEXT: The result of julia.objref_slot may only be the address of a load of a reference
+; OBJREF-SLOT-INVALID-NEXT: %slot = call ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13) %element)
+; OBJREF-SLOT-INVALID-NEXT: The result of julia.objref_slot may only be the address of a load of a reference
+; OBJREF-SLOT-INVALID-NEXT: %offset = call ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11) %data)
+define i64 @number(ptr addrspace(13) %element, ptr addrspace(11) %data) {
+  %slot = call ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13) %element)
+  %n = load i64, ptr addrspace(13) %slot, align 8
+  %offset = call ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11) %data)
+  %field = getelementptr inbounds i8, ptr addrspace(11) %offset, i64 8
+  %ref = load ptr addrspace(10), ptr addrspace(11) %field, align 8
+  ret i64 %n
+}
+declare ptr addrspace(11) @julia.objref_slot.p11(ptr addrspace(11))
+declare ptr addrspace(13) @julia.objref_slot.p13(ptr addrspace(13))

@@ -2446,6 +2446,24 @@ function drop_safepoint_memory_effects!(f::LLVM.Function)
     end
 end
 
+# Replace the calls of `julia.objref_slot` by their argument, so that the object a reference
+# is loaded from is known and stays rooted until then. (Before, the calls keep LLVM from
+# moving the loads in front of type checks.)
+function remove_objref_slots!(p::LateLowerGCFrame, f::LLVM.Function)
+    isempty(p.fns.objref_slots) && return
+    for bb in f.blocks
+        inst = first(bb.instructions)
+        while inst !== nothing
+            next = inst.next
+            if inst isa LLVM.CallInst && is_objref_slot(p.fns, inst.called_operand)
+                replace_uses!(inst, inst.arguments[1])
+                erase!(inst)
+            end
+            inst = next
+        end
+    end
+end
+
 # The general pass, or (`declare_small_alloc=false`) the cleanup that
 # `jl-late-gc-cleanup` runs on functions it has validated.
 function late_lower_gc_frame!(f::LLVM.Function, am, opts::PassOptions;
@@ -2462,6 +2480,7 @@ function late_lower_gc_frame!(f::LLVM.Function, am, opts::PassOptions;
                              GCIntrinsics(), builder, gc, nothing, nothing, false, tbaa)
         declare_small_alloc && get_or_declare(p.gc, :gc_small_alloc)
         p.pgcstack = get_pgcstack(dialect, f, p.fns.pgcstack_getter, p.fns.adoptthread)
+        remove_objref_slots!(p, f)
         if p.pgcstack !== nothing
             drop_safepoint_memory_effects!(f)
             S = local_scan(p, f)
